@@ -8,7 +8,10 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const start = html.indexOf('function calculateSeats');
 const end = html.indexOf('function updateRealTimeInfo');
 global.manualTieWinners = {};
-eval(html.slice(start, end).replace('function calculateSeats', 'global.calculateSeats = function'));
+eval(html.slice(start, end)
+    .replace('function calculateSeats', 'global.calculateSeats = function')
+    .replace('const OLME_MEASURE', 'global.OLME_MEASURE')
+    .replace('function olmeDelegates', 'global.olmeDelegates = function'));
 
 function run(votes, seats, ties = {}) {
     global.manualTieWinners = ties;
@@ -98,6 +101,42 @@ test('Επιλογή κλήρωσης της Γ΄ δεν μετράει στη �
     assert.ok(r.result.tieDetected);
     assert.strictEqual(r.result.tieData.phaseKey, 'B');
     assert.strictEqual(r.result.tieData.contestedSeats, 2);
+});
+
+test('Ίσα υπόλοιπα με διαφορετικές ψήφους στη Β΄: κλήρωση, όχι οι ψήφοι', () => {
+    // 7 έδρες, μέτρο 40: P0 140 (3, υπόλοιπο 20), P1 100 (2, υπόλοιπο 20) για 1 έδρα
+    const { result } = run([140, 100, 40], 7);
+    assert.ok(result.tieDetected);
+    assert.strictEqual(result.tieData.phaseKey, 'B');
+    assert.deepStrictEqual(result.tieData.parties.map(p => p.name).sort(), ['P0', 'P1']);
+    assert.strictEqual(result.tieData.contestedSeats, 1);
+    const won = run([140, 100, 40], 7, { 'B|P1': true });
+    assert.ok(!won.result.tieDetected);
+    assert.deepStrictEqual(won.seats, [3, 3, 1]);
+});
+
+test('Ίσα υπόλοιπα με διαφορετικές ψήφους στη Γ΄: κλήρωση, όχι οι ψήφοι', () => {
+    // 7 έδρες, 278 έγκυρα, μέτρο 39, όριο 13: κανείς στη Β΄, 1 έδρα στη Γ΄
+    // P2 88 ψήφοι (2 έδρες, υπόλοιπο 10) και P3 10 ψήφοι (0 έδρες, υπόλοιπο 10)
+    const { result } = run([86, 48, 88, 10, 46], 7);
+    assert.ok(result.tieDetected);
+    assert.strictEqual(result.tieData.phaseKey, 'C');
+    assert.deepStrictEqual(result.tieData.parties.map(p => p.name).sort(), ['P2', 'P3']);
+    const won = run([86, 48, 88, 10, 46], 7, { 'C|P3': true });
+    assert.deepStrictEqual(won.seats, [2, 1, 2, 1, 1]);
+});
+
+test('Συνδυασμός χωρίς ψήφους δεν παίρνει έδρα ούτε μπαίνει σε κλήρωση', () => {
+    const { result, seats } = run([140, 100, 40, 0, 0], 7, { 'B|P0': true });
+    assert.ok(!result.tieDetected);
+    assert.deepStrictEqual(seats.slice(3), [0, 0]);
+});
+
+test('Αντιπρόσωποι ΟΛΜΕ: όρια του άρθρου 9 §3', () => {
+    const cases = { 0: 0, 49: 0, 50: 1, 51: 1, 99: 1, 100: 1, 149: 1, 150: 1, 151: 2, 200: 2, 250: 2, 251: 3, 1050: 10, 1051: 11 };
+    for (const [voters, expected] of Object.entries(cases)) {
+        assert.strictEqual(olmeDelegates(Number(voters)), expected, `ψηφίσαντες ${voters}`);
+    }
 });
 
 console.log(`\n${passed} tests πέρασαν.`);

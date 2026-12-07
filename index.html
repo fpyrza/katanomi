@@ -471,18 +471,16 @@
         // --- Β' ΦΑΣΗ ---
         if (remaining > 0) {
             let eligibleB = parties.filter(p => p.seatsA > 0 && p.rem > threshold);
-            eligibleB.sort((a, b) => {
-                if (b.rem !== a.rem) return b.rem - a.rem;
-                return b.votes - a.votes;
-            });
+            // Προηγείται όποιος «πλησιάζει περισσότερο το εκλογικό μέτρο» (μεγαλύτερο υπόλοιπο).
+            // Με ίσα υπόλοιπα γίνεται κλήρωση· οι συνολικές ψήφοι δεν είναι κριτήριο (άρθρο 12 §5-6).
+            eligibleB.sort((a, b) => b.rem - a.rem);
 
             let i = 0;
             while (remaining > 0 && i < eligibleB.length) {
                 let currentRem = eligibleB[i].rem;
-                let currentVotes = eligibleB[i].votes;
                 let tied = [];
                 for(let j = i; j < eligibleB.length; j++){
-                    if(eligibleB[j].rem === currentRem && eligibleB[j].votes === currentVotes) tied.push(eligibleB[j]);
+                    if(eligibleB[j].rem === currentRem) tied.push(eligibleB[j]);
                     else break;
                 }
 
@@ -515,18 +513,16 @@
 
         // --- Γ' ΦΑΣΗ ---
         if (remaining > 0 && !tieDetected) {
-            let eligibleC = [...parties].sort((a, b) => {
-                if (b.effectiveRem !== a.effectiveRem) return b.effectiveRem - a.effectiveRem;
-                return b.votes - a.votes; 
-            });
+            // Μεγαλύτερα υπόλοιπα· με ίσα υπόλοιπα γίνεται κλήρωση (άρθρο 12 §6).
+            // Συνδυασμοί χωρίς ψήφους δεν έχουν υπόλοιπο και δεν συμμετέχουν.
+            let eligibleC = parties.filter(p => p.votes > 0).sort((a, b) => b.effectiveRem - a.effectiveRem);
 
             let i = 0;
             while (remaining > 0 && i < eligibleC.length) {
                 let currentRem = eligibleC[i].effectiveRem;
-                let currentVotes = eligibleC[i].votes;
                 let tied = [];
                 for(let j = i; j < eligibleC.length; j++){
-                    if(eligibleC[j].effectiveRem === currentRem && eligibleC[j].votes === currentVotes) tied.push(eligibleC[j]);
+                    if(eligibleC[j].effectiveRem === currentRem) tied.push(eligibleC[j]);
                     else break;
                 }
 
@@ -560,6 +556,20 @@
         return { measure, threshold, tieDetected, tieData, unallocatedAfterA, overAllocated, allocatedA };
     }
 
+    // --- ΑΝΤΙΠΡΟΣΩΠΟΙ ΟΛΜΕ (Ν. 1264/1982, άρθρο 9 §3, μέτρο 100 ψηφίσαντες) ---
+    // «Σε περίπτωση που προκύπτει κλάσμα μεγαλύτερο από το μισό [...] του μέτρου, προστίθεται ένας ακόμη
+    // αντιπρόσωπος. Δεν αντιπροσωπεύεται η οργάνωση που δεν καλύπτει τουλάχιστο το μισό του μέτρου.»
+    // Άρα: κάτω από 50 → 0, από 50 έως 100 → 1 (το 50 «καλύπτει το μισό»).
+    // Από 100 και πάνω: 1 ανά 100, και +1 μόνο αν το κλάσμα είναι μεγαλύτερο από 50 (π.χ. 150 → 1, 151 → 2).
+    const OLME_MEASURE = 100;
+    function olmeDelegates(voters) {
+        if (voters < OLME_MEASURE / 2) return 0;
+        if (voters < OLME_MEASURE) return 1;
+        let delegates = Math.floor(voters / OLME_MEASURE);
+        if (voters % OLME_MEASURE > OLME_MEASURE / 2) delegates += 1;
+        return delegates;
+    }
+
     function updateRealTimeInfo() {
         const mode = document.querySelector('input[name="election_mode"]:checked').value;
         const invalid = parseInt(document.getElementById('invalidVotes').value) || 0;
@@ -586,10 +596,7 @@
         const referenceTotal = isProjecting ? expectedTotal : currentTotal;
         
         if (mode === 'olme') {
-            let autoSeats = Math.floor(referenceTotal / 100);
-            if (referenceTotal % 100 > 50) {
-                autoSeats += 1;
-            }
+            let autoSeats = olmeDelegates(referenceTotal);
             document.getElementById('totalSeats').value = autoSeats > 0 ? autoSeats : "0";
         }
 
@@ -758,8 +765,8 @@
         }
 
         const mode = document.querySelector('input[name="election_mode"]:checked').value;
-        if (mode === 'olme' && actualTotal < 51) {
-            alert("⚠️ Η ΕΛΜΕ δεν συγκεντρώνει τον απαιτούμενο αριθμό ψηφισάντων (51) για την εκλογή αντιπροσώπου. Δεν εκλέγεται κανένας αντιπρόσωπος στην ΟΛΜΕ.");
+        if (mode === 'olme' && olmeDelegates(actualTotal) === 0) {
+            alert("⚠️ Η ΕΛΜΕ δεν συγκεντρώνει τον απαιτούμενο αριθμό ψηφισάντων (50, το μισό του μέτρου) για την εκλογή αντιπροσώπου. Δεν εκλέγεται κανένας αντιπρόσωπος στην ΟΛΜΕ.");
             document.getElementById('results-container').style.display = 'none';
             document.getElementById('btn-details').style.display = 'none';
             return; 
@@ -770,8 +777,8 @@
         if (result.tieDetected) {
             let warnBox = document.getElementById('tie-warning');
             warnBox.style.display = 'block';
-            let html = `<strong style="font-size:1.1em; color:#856404;">⚠️ ΕΚΚΡΕΜΟΤΗΤΑ: ΑΠΟΛΥΤΗ ΙΣΟΨΗΦΙΑ (${result.tieData.phase})</strong><br>`;
-            html += `Οι συνδυασμοί <strong>${result.tieData.parties.map(p=>escapeHtml(p.name)).join(', ')}</strong> έχουν τα ίδια ακριβώς δικαιώματα.<br>`;
+            let html = `<strong style="font-size:1.1em; color:#856404;">⚠️ ΕΚΚΡΕΜΟΤΗΤΑ: ΙΣΟΔΥΝΑΜΙΑ ΥΠΟΛΟΙΠΩΝ (${result.tieData.phase})</strong><br>`;
+            html += `Οι συνδυασμοί <strong>${result.tieData.parties.map(p=>escapeHtml(p.name)).join(', ')}</strong> έχουν το ίδιο υπόλοιπο ψηφοδελτίων (${result.tieData.parties[0].effectiveRem}). Σύμφωνα με το άρθρο 12 §6 του Ν. 1264/1982, σε περίπτωση ισοδυναμίας γίνεται κλήρωση.<br>`;
             html += `Απαιτείται ΚΛΗΡΩΣΗ για <strong>${result.tieData.contestedSeats}</strong> εκκρεμή έδρα/ες!<br>`;
             
             html += `<div style="margin-top:15px; padding-top:15px; border-top:1px solid #ffeeba;">`;
